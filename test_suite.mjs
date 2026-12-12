@@ -32,7 +32,7 @@ const mockSdk = `
 const s = globalThis.__state
 
 export const host = {
-  state: { profile: { get: () => s.profileName }, connectionId: { get: () => 'local' } },
+  state: { activeSessionId: { get: () => s.composerSession?.sessionId }, profile: { get: () => s.profileName }, connectionId: { get: () => 'local' } },
   profiles: { list: async () => ({ profiles: s.profiles }) },
   newChat: async name => { s.hostCalls.newChat.push(name) },
   notify: notice => { s.hostCalls.notify.push(notice); return 'id' },
@@ -185,7 +185,7 @@ test('default export declares the plugin id that matches its folder', () => {
   assert.equal(typeof plugin.register, 'function')
 })
 
-test('register() ships en + zh bundles and one composer.top pill', () => {
+test('register() ships en + zh bundles and keeps every interactive control outside the composer card', () => {
   reset()
 
   const registrations = []
@@ -206,10 +206,13 @@ test('register() ships en + zh bundles and one composer.top pill', () => {
 
   plugin.register(ctx)
 
-  assert.equal(registrations.length, 2)
+  assert.equal(registrations.length, 3)
   assert.equal(registrations.shift().area, 'chat.empty')
   assert.equal(registrations[0].area, 'composer.top')
-  assert.equal(registrations[0].id, 'pill')
+  const marker = registrations[0].render()
+  assert.equal(marker.type, 'style')
+  assert.ok(marker.props.children.includes('[data-slot="composer-dock"]:has('))
+  assert.equal(registrations[1].area, 'composer.underside')
   assert.equal(typeof registrations[0].render, 'function')
   assert.equal(typeof state.bundles.en.switchHint, 'string')
   assert.equal(typeof state.bundles.zh.switchHint, 'string')
@@ -333,14 +336,14 @@ function contribution(area) {
 test('a closed draft picker identifies the profile by its canonical name', () => {
   reset()
   state.open = false
-  const tree = contribution('composer.top').render()
+  const tree = contribution('composer.underside').render()
   assert.match(text(tree).join(' '), /Profile default/)
   assert.doesNotMatch(text(tree).join(' '), /research/)
 })
 
 test('bound sessions use the empty transcript slot only', () => {
   reset({ composerSession: { sessionId: 'bound' } })
-  assert.equal(contribution('composer.top').render(), null)
+  assert.equal(contribution('composer.underside').render(), null)
   assert.match(text(contribution('chat.empty').data.render({ sessionId: 'bound' })).join(' '), /Profile default/)
 })
 
@@ -348,7 +351,7 @@ for (const [current, target] of [['default', 'research'], ['research', 'default'
   test(`picker routes ${current} to ${target} using the canonical profile name`, async () => {
     reset({ profileName: current, locale: 'zh' })
     state.open = true
-    const tree = contribution('composer.top').render()
+    const tree = contribution('composer.underside').render()
     const buttons = find(tree, node => node.type === 'button')
     assert.equal(buttons[0].props['aria-label'], `当前 profile：${current}，点击切换`)
     const rows = buttons.slice(1)

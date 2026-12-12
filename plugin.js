@@ -2,7 +2,7 @@
  * Hermes Desktop plugin: profile-switcher
  *
  * Shows the CURRENT profile in the middle of a new chat's window, as a pill
- * above the composer. Clicking it lists every profile the backend knows and
+ * outside the composer. Clicking it lists every profile the backend knows and
  * switches to the one you pick (which opens a fresh draft homed on that
  * profile's backend — the same door the sidebar's per-agent "+" uses).
  *
@@ -105,7 +105,7 @@ export function profileRows(list, current) {
   }))
 }
 
-/** Sessionless drafts use composer.top. Bound empty chats use chat.empty. */
+/** Only a sessionless composer needs the external draft control. */
 export function shouldShowPill(session) {
   return !session?.sessionId?.trim()
 }
@@ -241,6 +241,29 @@ function ProfilePill() {
   })
 }
 
+// Only composer.top receives the local draft context. Its stylesheet marks
+// that dock without putting a visible or focusable control inside the card.
+const draftMarker = 'data-profile-switcher-draft'
+const externalRow = 'profile-switcher-external-row'
+const revealDraftRow = `[data-slot="composer-dock"]:has([${draftMarker}]) .${externalRow} { display: block !important; }`
+
+function DraftMarker() {
+  return shouldShowPill(useComposerSession())
+    ? jsx('style', { [draftMarker]: '', children: revealDraftRow })
+    : null
+}
+
+function ExternalDraftRow() {
+  // An established primary chat already has its own transcript slot. In a
+  // split layout the dock-local marker also excludes every bound session tile.
+  if (useValue(host.state.activeSessionId)) return null
+  return jsx('div', {
+    className: externalRow,
+    style: { display: 'none', paddingBlockStart: 8 },
+    children: jsx(ProfilePill, {})
+  })
+}
+
 export default {
   id: ID,
   name: 'Profile Switcher',
@@ -282,9 +305,9 @@ export default {
 
     ctx.register({
       area: 'composer.top',
-      id: 'pill',
-      order: 40,
-      render: () => shouldShowPill(useComposerSession()) ? jsx(ProfilePill, {}) : null
+      id: 'draft-marker',
+      render: DraftMarker
     })
+    ctx.register({ area: 'composer.underside', id: 'external-draft-picker', render: ExternalDraftRow })
   }
 }
