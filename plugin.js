@@ -21,7 +21,7 @@ import {
   useQuery,
   useValue
 } from '@hermes/plugin-sdk'
-import { useCallback, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'profile-switcher'
@@ -170,9 +170,34 @@ function ProfilePill() {
   const gatewayProfile = useValue(host.state.profile)
   const focusedProfile = useValue(host.state.focusedSessionProfile ?? host.state.profile)
   const listId = useId()
+  const root = useRef(null)
   const trigger = useRef(null)
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState('')
+
+  // Desktop can move focus back to the editor while the pointer travels.
+  // Dismiss on explicit input so that focus changes don't interrupt a pick.
+  useEffect(() => {
+    if (!open) return
+    const element = root.current
+    const doc = element.ownerDocument
+    function onPointerDown(event) {
+      if (!event.composedPath().includes(element)) setOpen(false)
+    }
+    function onKeyDown(event) {
+      if (event.key !== 'Escape' || event.isComposing) return
+      event.stopPropagation()
+      event.preventDefault()
+      setOpen(false)
+      trigger.current?.focus({ preventScroll: true })
+    }
+    doc.addEventListener('pointerdown', onPointerDown, true)
+    doc.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      doc.removeEventListener('pointerdown', onPointerDown, true)
+      doc.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [open])
 
   const source = useValue(host.state.connectionId)
   const profilesQuery = useQuery({
@@ -209,14 +234,7 @@ function ProfilePill() {
 
   return jsxs('div', {
     style: { display: 'grid', justifyItems: 'center', width: '100%', gap: 4, paddingBlock: 4 },
-    onBlur: event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) },
-    onKeyDown: event => {
-      if (open && event.key === 'Escape') {
-        event.stopPropagation()
-        setOpen(false)
-        trigger.current?.focus()
-      }
-    },
+    ref: root,
     children: [
       jsxs('button', {
         type: 'button', ref: trigger, disabled: switching,
