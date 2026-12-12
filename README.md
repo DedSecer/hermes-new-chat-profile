@@ -4,6 +4,8 @@ English | [简体中文](./README.zh-CN.md)
 
 Displays the active profile (such as `Profile default`) in the center of a new chat or empty session in Hermes Desktop. Click the pill to list every profile exposed by the connected backend along with its pinned model; selecting another profile opens a fresh draft in that profile.
 
+![New Chat Profile preview](./docs/preview.png)
+
 ## Features
 
 - Shows the canonical profile name (including the root `default` profile) centered in empty chats (`chat.empty`) and beneath the composer card on sessionless drafts (`composer.underside`).

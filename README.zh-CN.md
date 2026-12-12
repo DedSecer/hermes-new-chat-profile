@@ -4,6 +4,8 @@
 
 在 Hermes Desktop 新对话或空会话的居中区域显示当前配置名（例如 `Profile default`）。点击按钮即可展开当前连接后端提供的所有 profile 及其配置的模型；选择其他项会在目标 profile 下打开新草稿。
 
+![New Chat Profile 预览](./docs/preview.png)
+
 ## 功能特性
 
 - 在已有会话 ID 的空对话中通过 `chat.empty` 居中显示；在尚未分配会话 ID 的新草稿中通过 `composer.underside` 在输入框卡片外下方居中显示。
