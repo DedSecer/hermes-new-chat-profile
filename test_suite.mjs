@@ -1,11 +1,11 @@
 /**
- * Plain-Node test suite for the profile-switcher desktop plugin.
+ * Plain-Node test suite for the new-chat-profile desktop plugin.
  *
  *   node test_suite.mjs
  *
  * The plugin is a single ESM file whose only imports are `@hermes/plugin-sdk`,
  * `react` and `react/jsx-runtime`. Those three specifiers are rewritten to
- * inline data: URLs holding stubs, so the real plugin.js runs unmodified — no
+ * inline data: URLs holding stubs, so desktop/plugin.js runs unmodified — no
  * bundler, no jsdom, no React runtime. Components are called directly and the
  * resulting element tree is walked as plain objects.
  */
@@ -13,15 +13,19 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 
-const PLUGIN_URL = new URL('./plugin.js', import.meta.url)
+const PLUGIN_URL = new URL('./desktop/plugin.js', import.meta.url)
 
 // ── Stubbed globals the mock SDK reads ─────────────────────────────────────
 
 const state = {
+  activeSessionId: null,
   bundles: {},
-  composerSession: { sessionId: null, storedSessionId: null },
+  focusedProfile: null,
+  focusedSessionId: null,
+  focusedStoredSessionId: null,
   hostCalls: { newChat: [], notify: [], notifyError: [] },
   locale: 'en',
+  open: false,
   profiles: [],
   profileName: 'default'
 }
@@ -32,7 +36,14 @@ const mockSdk = `
 const s = globalThis.__state
 
 export const host = {
-  state: { activeSessionId: { get: () => s.composerSession?.sessionId }, profile: { get: () => s.profileName }, connectionId: { get: () => 'local' } },
+  state: {
+    activeSessionId: { get: () => s.activeSessionId },
+    focusedSessionId: { get: () => s.focusedSessionId },
+    focusedStoredSessionId: { get: () => s.focusedStoredSessionId },
+    focusedSessionProfile: { get: () => s.focusedProfile },
+    profile: { get: () => s.profileName },
+    connectionId: { get: () => 'local' }
+  },
   profiles: { list: async () => ({ profiles: s.profiles }) },
   newChat: async name => { s.hostCalls.newChat.push(name) },
   notify: notice => { s.hostCalls.notify.push(notice); return 'id' },
@@ -48,20 +59,13 @@ export const usePluginI18n = () => (key, ...args) => {
   return value === undefined ? key : value
 }
 export const useQuery = () => ({ data: { profiles: s.profiles }, error: null, isPending: false })
-export const useComposerSession = () => s.composerSession
 export const haptic = () => {}
 export const cn = (...parts) => parts.filter(Boolean).join(' ')
 
-export const COMPOSER_AREAS = { top: 'composer.top' }
+export const CHAT_EMPTY_AREA = 'chat.empty'
+export const COMPOSER_AREAS = { top: 'composer.top', underside: 'composer.underside' }
 export const AgentOrb = { __sdk: 'AgentOrb' }
-export const Badge = { __sdk: 'Badge' }
-export const Button = { __sdk: 'Button' }
 export const Codicon = { __sdk: 'Codicon' }
-export const Popover = { __sdk: 'Popover' }
-export const PopoverContent = { __sdk: 'PopoverContent' }
-export const PopoverTrigger = { __sdk: 'PopoverTrigger' }
-export const Tip = { __sdk: 'Tip' }
-export const profileColor = () => null
 `
 
 const mockReact = `
@@ -161,9 +165,12 @@ function find(node, predicate, out = []) {
   return out
 }
 
-const reset = ({ composerSession = { sessionId: null, storedSessionId: null }, locale, profiles, profileName } = {}) => {
+const reset = ({ activeSessionId = null, focusedProfile = null, focusedSessionId = null, focusedStoredSessionId = null, locale, profiles, profileName } = {}) => {
   state.hostCalls = { newChat: [], notify: [], notifyError: [] }
-  state.composerSession = composerSession
+  state.activeSessionId = activeSessionId
+  state.focusedProfile = focusedProfile
+  state.focusedSessionId = focusedSessionId
+  state.focusedStoredSessionId = focusedStoredSessionId
   state.locale = locale ?? 'en'
   state.profileName = profileName ?? 'default'
   state.profiles = profiles ?? [
@@ -178,22 +185,21 @@ const reset = ({ composerSession = { sessionId: null, storedSessionId: null }, l
 const tests = []
 const test = (name, fn) => tests.push({ fn, name })
 
-test('default export declares the plugin id that matches its folder', () => {
-  assert.equal(plugin.id, 'profile-switcher')
+test('default export declares the plugin id that matches its manifest', () => {
+  assert.equal(plugin.id, 'new-chat-profile')
   assert.equal(typeof plugin.name, 'string')
   assert.ok(plugin.name.length > 0)
   assert.equal(typeof plugin.register, 'function')
 })
 
-test('register() ships en + zh bundles and keeps every interactive control outside the composer card', () => {
+test('register() ships en + zh bundles and uses only SDK chat.empty and composer.underside slots', () => {
   reset()
 
   const registrations = []
   const ctx = {
     i18n: {
-      register: (bundles, extra) => {
+      register: bundles => {
         state.bundles = bundles
-        state.extraLayer = extra
       },
       t: key => key
     },
@@ -206,20 +212,19 @@ test('register() ships en + zh bundles and keeps every interactive control outsi
 
   plugin.register(ctx)
 
-  assert.equal(registrations.length, 3)
-  assert.equal(registrations.shift().area, 'chat.empty')
-  assert.equal(registrations[0].area, 'composer.top')
-  const marker = registrations[0].render()
-  assert.equal(marker.type, 'style')
-  assert.ok(marker.props.children.includes('[data-slot="composer-dock"]:has('))
+  assert.equal(registrations.length, 2)
+  assert.equal(registrations[0].area, 'chat.empty')
+  assert.equal(typeof registrations[0].data.render, 'function')
   assert.equal(registrations[1].area, 'composer.underside')
-  assert.equal(typeof registrations[0].render, 'function')
-  assert.equal(typeof state.bundles.en.switchHint, 'string')
-  assert.equal(typeof state.bundles.zh.switchHint, 'string')
-  assert.equal(['pillTip', 'pickerTitle', 'pickerFooter', 'switching', 'emptyTarget', 'loadFailed', 'loading'].every(k => k in state.bundles.en), true)
-  assert.equal(['pillTip', 'pickerTitle', 'pickerFooter', 'switching', 'emptyTarget', 'loadFailed', 'loading'].every(k => k in state.bundles.zh), true)
+  assert.equal(typeof registrations[1].render, 'function')
+
+  const requiredKeys = ['emptyTarget', 'loadFailed', 'empty', 'loading', 'pickerTitle']
+  assert.equal(requiredKeys.every(k => typeof state.bundles.en[k] === 'string'), true)
+  assert.equal(requiredKeys.every(k => typeof state.bundles.zh[k] === 'string'), true)
   assert.equal(typeof state.bundles.en.pillAria, 'function')
   assert.equal(typeof state.bundles.en.switchFailed, 'function')
+  assert.equal(typeof state.bundles.zh.pillAria, 'function')
+  assert.equal(typeof state.bundles.zh.switchFailed, 'function')
 })
 
 // ── Pure helpers ───────────────────────────────────────────────────────────
@@ -269,21 +274,11 @@ test('sortProfiles is alphabetical by label and stable when switching profile', 
   const labels = api.sortProfiles(list).map(api.profileLabel)
 
   assert.deepEqual(labels, ['Alpha', 'beta', 'Hermes', 'zeta'])
-  // The order never depends on which profile is current.
   assert.deepEqual(
     api.sortProfiles(list).map(row => row.name),
     api.sortProfiles([...list].reverse()).map(row => row.name)
   )
   assert.deepEqual(api.sortProfiles(null), [])
-})
-
-test('sidebar ranks win over names, missing entries and the selected profile', () => {
-  const profiles = [{ name: 'alpha' }, { name: 'research' }, { name: 'default' }, { name: 'beta' }]
-  for (const current of ['alpha', 'research']) {
-    const rows = api.profileRows(profiles, current, ['research', 'deleted', 'research', 'default'])
-    assert.deepEqual(rows.map(row => row.name), ['research', 'default', 'alpha', 'beta'])
-  }
-  assert.equal(api.profileRows(profiles, 'research', ['beta', 'research'])[0].name, 'beta')
 })
 
 test('profileRows flags the live profile exactly once and keeps every row', () => {
@@ -304,11 +299,18 @@ test('profileRows flags the live profile exactly once and keeps every row', () =
   assert.deepEqual(api.profileRows(null, 'nobody').filter(row => row.isCurrent), [])
 })
 
-test('shouldShowPill is true on a fresh draft and false in a live chat', () => {
-  assert.equal(api.shouldShowPill({ sessionId: null }), true)
-  assert.equal(api.shouldShowPill({ sessionId: '   ' }), true)
-  assert.equal(api.shouldShowPill(undefined), true)
-  assert.equal(api.shouldShowPill({ sessionId: 'sess-1' }), false)
+test('shouldShowDraftPill is true on a fresh draft and false when any session is active or focused', () => {
+  assert.equal(api.shouldShowDraftPill(null, null, null), true)
+  assert.equal(api.shouldShowDraftPill('   ', undefined, ''), true)
+  assert.equal(api.shouldShowDraftPill('sess-1', null, null), false)
+  assert.equal(api.shouldShowDraftPill(null, 'sess-2', null), false)
+  assert.equal(api.shouldShowDraftPill(null, null, 'stored-3'), false)
+})
+
+test('pickProfile prefers focusedSessionProfile over gateway profile', () => {
+  assert.equal(api.pickProfile('ielts', 'default'), 'ielts')
+  assert.equal(api.pickProfile('  ', 'research'), 'research')
+  assert.equal(api.pickProfile(null, ''), 'default')
 })
 
 test('switchToProfile opens a draft on that profile and refuses blank names', async () => {
@@ -320,7 +322,6 @@ test('switchToProfile opens a draft on that profile and refuses blank names', as
   assert.equal(await api.switchToProfile('   '), false)
   assert.equal(await api.switchToProfile(undefined), false)
 
-  // Only the trimmed, real name reached newChat.
   assert.deepEqual(state.hostCalls.newChat, ['research'])
 })
 
@@ -350,8 +351,10 @@ test('a closed draft picker identifies the profile by its canonical name', () =>
   assert.doesNotMatch(text(tree).join(' '), /research/)
 })
 
-test('bound sessions use the empty transcript slot only', () => {
-  reset({ composerSession: { sessionId: 'bound' } })
+test('bound sessions hide the underside control and use the empty transcript slot only', () => {
+  reset({ activeSessionId: 'bound', focusedSessionId: 'bound' })
+  assert.equal(contribution('composer.underside').render(), null)
+  reset({ focusedStoredSessionId: 'stored-only' })
   assert.equal(contribution('composer.underside').render(), null)
   assert.match(text(contribution('chat.empty').data.render({ sessionId: 'bound' })).join(' '), /Profile default/)
 })

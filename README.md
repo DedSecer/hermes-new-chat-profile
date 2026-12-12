@@ -1,15 +1,62 @@
-# Hermes Profile Switcher
+# New Chat Profile
 
-在 Hermes Desktop 新对话的居中区域显示 `Profile default` 等当前配置名。点击名称即可展开本机后端提供的 profile，选择另一项会在该 profile 下打开新草稿。每行同时显示其配置的模型，当前项带勾。
+English | [简体中文](./README.zh-CN.md)
 
-## 安装
+Displays the active profile (such as `Profile default`) in the center of a new chat or empty session in Hermes Desktop. Click the pill to list every profile exposed by the connected backend along with its pinned model; selecting another profile opens a fresh draft in that profile.
 
-在本仓库执行 `./install.sh`。脚本将 `plugin.js` 安装到 `${HERMES_HOME:-$HOME/.hermes}/desktop-plugins/profile-switcher/`。Hermes Desktop 支持热加载，也可使用命令面板中的 **Reload desktop plugins**。
+## Features
 
-## 验证
+- Shows the canonical profile name (including the root `default` profile) centered in empty chats (`chat.empty`) and beneath the composer card on sessionless drafts (`composer.underside`).
+- Automatically hides once a conversation has an active session with messages.
+- Displays each profile's configured model as a subtitle, marks the current profile with a checkmark, and disables re-selecting it.
+- Built exclusively on `@hermes/plugin-sdk` with English and Chinese localization, keyboard navigation, and `Esc` dismissal — no build step or Node dependencies required.
 
-运行 `node test_suite.mjs` 进行独立的 SDK 模拟测试。客户端检查方法是在新草稿中展开按钮，选择另一项，确认新草稿上的 profile 名已更新，然后切回原 profile。打开有消息的会话时，选择器应消失。
+## Installation
 
-## 布局
+### From Hermes Desktop or CLI
 
-空对话的按钮在聊天空白区域居中。草稿尚未分配会话 ID 时，按钮在输入框卡片下方单独居中，列表也在卡片外展开。使用 Hermes Desktop 插件 SDK，无需构建或安装 Node 依赖。
+Install directly from GitHub:
+
+```bash
+hermes plugins install https://github.com/DedSecer/hermes-new-chat-profile
+```
+
+Or install from **Hermes Market → Plugins** (once listed in the official catalog):
+
+```bash
+hermes plugins install new-chat-profile
+```
+
+### Local development install
+
+Run the helper script from this repository:
+
+```bash
+./install.sh
+```
+
+This copies `desktop/plugin.js` to `${HERMES_HOME:-$HOME/.hermes}/desktop-plugins/new-chat-profile/plugin.js`. Hermes Desktop hot-reloads changes automatically, or you can trigger **Reload desktop plugins** from the command palette (`⌘K` / `Ctrl+K`).
+
+## Verification
+
+Run the standalone SDK mock test suite:
+
+```bash
+node test_suite.mjs
+```
+
+Run the official Hermes plugin admission validator:
+
+```bash
+hermes plugins validate .
+```
+
+## Disclosure
+
+- **Desktop-only SDK plugin**: Runs solely inside Hermes Desktop (`desktop/plugin.js`) using `@hermes/plugin-sdk`, `react`, and `react/jsx-runtime`. Declares no agent tools, hooks, middleware, or environment variables.
+- **Data access**: Reads active profile/session atoms from `host.state`, queries available profiles via `host.profiles.list()`, and opens new drafts via `host.newChat(name)`.
+- **Network, credentials, and telemetry**: Makes no external network calls, reads or stores no credentials, runs no shell commands, and sends no telemetry.
+
+## License
+
+[MIT](./LICENSE)

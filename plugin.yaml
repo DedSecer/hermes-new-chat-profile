@@ -1,0 +1,12 @@
+name: new-chat-profile
+version: "0.1.0"
+description: "Centered profile switcher for new chats and empty sessions in Hermes Desktop. Shows the active profile outside the composer and opens a fresh draft in the profile you pick."
+author: "DedSecer"
+license: MIT
+requires_hermes: ">=0.21.6"
+tags:
+  - desktop
+  - profiles
+  - ui
+provides_tools: []
+provides_hooks: []
