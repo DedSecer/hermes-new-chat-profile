@@ -277,6 +277,15 @@ test('sortProfiles is alphabetical by label and stable when switching profile', 
   assert.deepEqual(api.sortProfiles(null), [])
 })
 
+test('sidebar ranks win over names, missing entries and the selected profile', () => {
+  const profiles = [{ name: 'alpha' }, { name: 'research' }, { name: 'default' }, { name: 'beta' }]
+  for (const current of ['alpha', 'research']) {
+    const rows = api.profileRows(profiles, current, ['research', 'deleted', 'research', 'default'])
+    assert.deepEqual(rows.map(row => row.name), ['research', 'default', 'alpha', 'beta'])
+  }
+  assert.equal(api.profileRows(profiles, 'research', ['beta', 'research'])[0].name, 'beta')
+})
+
 test('profileRows flags the live profile exactly once and keeps every row', () => {
   const rows = api.profileRows(
     [{ name: 'research' }, { name: 'default' }, { name: 'ielts', model: 'm' }],

@@ -84,20 +84,59 @@ export function profileSubtitle(profile) {
   return model
 }
 
-/** Stable alphabetical order, so the list never reshuffles as you switch. */
-export function sortProfiles(list) {
-  return [...normalizeProfiles(list)].sort((a, b) => {
-    const byLabel = profileLabel(a).localeCompare(profileLabel(b), undefined, { sensitivity: 'base' })
+// The SDK exposes the profile catalog. The sidebar stores its drag order
+// separately per machine, and can further group or pin visible rows.
+function savedSidebarOrder(source, classic) {
+  try {
+    if (classic) {
+      const order = JSON.parse(localStorage.getItem('hermes.desktop.profileOrder'))
+      return [DEFAULT_PROFILE, ...(Array.isArray(order) ? order : [])]
+    }
+    const machine = source || 'local'
+    const orders = JSON.parse(localStorage.getItem('hermes.desktop.portalSidebar.agentOrderByMachine.v1'))
+    const names = []
+    for (const key of orders?.[machine] ?? []) {
+      const [connection, name] = JSON.parse(key)
+      if ((connection || 'local') === machine) names.push(name)
+    }
+    return names
+  } catch {
+    return []
+  }
+}
 
-    return byLabel || a.name.localeCompare(b.name)
-  })
+function sidebarOrder(list, source, doc) {
+  if (!doc) return []
+  const classic = doc.documentElement.dataset.shell === 'classic'
+  const saved = savedSidebarOrder(source, classic)
+  const machines = doc.querySelectorAll('[data-slot="gateway-group"]')
+  // Never take a same-named profile's position from a different machine.
+  if (machines.length !== 1) return saved
+  const labels = new Map()
+  for (const profile of normalizeProfiles(list)) {
+    for (const label of new Set([profile.name, profileLabel(profile), profile.bot_title?.trim()].filter(Boolean))) {
+      labels.set(label, labels.has(label) ? null : profile.name)
+    }
+  }
+  const visible = Array.from(machines[0].querySelectorAll('[data-slot="agent-heading"] .portal-agent-name'),
+    node => labels.get(node.textContent.trim())).filter(Boolean)
+  return [...visible, ...saved]
+}
+
+export function sortProfiles(list, order = []) {
+  const rank = new Map([...new Set(order)].map((name, index) => [name, index]))
+  const tail = rank.size
+  return normalizeProfiles(list).sort((a, b) =>
+    (rank.get(a.name) ?? tail) - (rank.get(b.name) ?? tail) ||
+    (a.bot_title || profileLabel(a)).localeCompare(b.bot_title || profileLabel(b)) ||
+    a.name.localeCompare(b.name))
 }
 
 /** Row view-models for the picker. */
-export function profileRows(list, current) {
+export function profileRows(list, current, order) {
   const active = resolveCurrentProfile(current)
 
-  return sortProfiles(list).map(profile => ({
+  return sortProfiles(list, order).map(profile => ({
     isCurrent: profile.name === active,
     label: profileLabel(profile),
     name: profile.name,
@@ -229,7 +268,9 @@ function ProfilePill() {
   )
 
   const current = pickProfile(focusedProfile, gatewayProfile)
-  const rows = profileRows(profilesQuery.data && profilesQuery.data.profiles, current)
+  const profiles = profilesQuery.data?.profiles
+  const order = open ? sidebarOrder(profiles, source, root.current?.ownerDocument) : []
+  const rows = profileRows(profiles, current, order)
   const switching = Boolean(pending)
 
   return jsxs('div', {
