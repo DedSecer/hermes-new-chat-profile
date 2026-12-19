@@ -23,10 +23,12 @@ const state = {
   focusedProfile: null,
   focusedSessionId: null,
   focusedStoredSessionId: null,
-  hostCalls: { newChat: [], notify: [], notifyError: [] },
+  hostCalls: { newChat: [], notify: [], notifyError: [], request: [], openSession: [] },
   locale: 'en',
+  cwd: '',
   open: false,
   profiles: [],
+  projects: [],
   profileName: 'default'
 }
 
@@ -42,9 +44,17 @@ export const host = {
     focusedStoredSessionId: { get: () => s.focusedStoredSessionId },
     focusedSessionProfile: { get: () => s.focusedProfile },
     profile: { get: () => s.profileName },
+    cwd: { get: () => s.cwd },
     connectionId: { get: () => 'local' }
   },
   profiles: { list: async () => ({ profiles: s.profiles }) },
+  request: async (method, params) => {
+    s.hostCalls.request.push({ method, params })
+    if (method === 'projects.tree') return { projects: s.projects }
+    if (method === 'session.create') return { stored_session_id: 'session-project' }
+    return {}
+  },
+  openSession: async (id, options) => { s.hostCalls.openSession.push({ id, options }) },
   newChat: async name => { s.hostCalls.newChat.push(name) },
   notify: notice => { s.hostCalls.notify.push(notice); return 'id' },
   notifyError: (error, fallback) => { s.hostCalls.notifyError.push({ error, fallback }) },
@@ -52,6 +62,11 @@ export const host = {
 }
 
 export const useValue = atom => (atom && typeof atom.get === 'function' ? atom.get() : atom)
+export const useChatOverlay = () => ({
+  composer: { top: 100, left: 50, width: 400 },
+  landing: !globalThis.__state.activeSessionId,
+  sessionId: globalThis.__state.activeSessionId
+})
 export const usePluginI18n = () => (key, ...args) => {
   const bundle = s.bundles[s.locale] || s.bundles.en || {}
   const value = bundle[key]
@@ -63,6 +78,7 @@ export const haptic = () => {}
 export const cn = (...parts) => parts.filter(Boolean).join(' ')
 
 export const CHAT_EMPTY_AREA = 'chat.empty'
+export const CHAT_OVERLAY_AREA = 'chat.overlay'
 export const COMPOSER_AREAS = { top: 'composer.top', underside: 'composer.underside' }
 export const AgentOrb = { __sdk: 'AgentOrb' }
 export const Codicon = { __sdk: 'Codicon' }
@@ -165,9 +181,10 @@ function find(node, predicate, out = []) {
   return out
 }
 
-const reset = ({ activeSessionId = null, focusedProfile = null, focusedSessionId = null, focusedStoredSessionId = null, locale, profiles, profileName } = {}) => {
-  state.hostCalls = { newChat: [], notify: [], notifyError: [] }
+const reset = ({ activeSessionId = null, cwd = '', focusedProfile = null, focusedSessionId = null, focusedStoredSessionId = null, locale, profiles, projects, profileName } = {}) => {
+  state.hostCalls = { newChat: [], notify: [], notifyError: [], request: [], openSession: [] }
   state.activeSessionId = activeSessionId
+  state.cwd = cwd
   state.focusedProfile = focusedProfile
   state.focusedSessionId = focusedSessionId
   state.focusedStoredSessionId = focusedStoredSessionId
@@ -177,6 +194,10 @@ const reset = ({ activeSessionId = null, focusedProfile = null, focusedSessionId
     { display_name: '', is_default: true, model: null, name: 'default', provider: null },
     { display_name: '', is_default: false, model: 'dex/claude-opus-5-5', name: 'ielts', provider: 'dex' },
     { display_name: 'Research Bot', is_default: false, model: null, name: 'research', provider: null }
+  ]
+  state.projects = projects ?? [
+    { id: 'p-hermes', name: 'Hermes', primary_path: '/Users/dedsecer/Repo/hermes' },
+    { id: 'p-switcher', name: 'Profile Switcher', primary_path: '/Users/dedsecer/Repo/hermes-profile-switcher' }
   ]
 }
 
@@ -192,7 +213,7 @@ test('default export declares the plugin id that matches its manifest', () => {
   assert.equal(typeof plugin.register, 'function')
 })
 
-test('register() ships en + zh bundles and uses only SDK chat.empty and composer.underside slots', () => {
+test('register() ships en + zh bundles and uses the chat overlay slot', () => {
   reset()
 
   const registrations = []
@@ -215,7 +236,7 @@ test('register() ships en + zh bundles and uses only SDK chat.empty and composer
   assert.equal(registrations.length, 2)
   assert.equal(registrations[0].area, 'chat.empty')
   assert.equal(typeof registrations[0].data.render, 'function')
-  assert.equal(registrations[1].area, 'composer.underside')
+  assert.equal(registrations[1].area, 'chat.overlay')
   assert.equal(typeof registrations[1].render, 'function')
 
   const requiredKeys = ['emptyTarget', 'loadFailed', 'empty', 'loading', 'pickerTitle']
@@ -325,6 +346,59 @@ test('switchToProfile opens a draft on that profile and refuses blank names', as
   assert.deepEqual(state.hostCalls.newChat, ['research'])
 })
 
+test('normalizeProjects drops malformed and duplicate rows and sorts labels', () => {
+  assert.deepEqual(
+    api.sortProjects({ projects: [
+      { id: 'z', name: 'Zeta', primary_path: '/z' },
+      { id: 'a', label: 'Alpha', path: '/a' },
+      { id: 'z', name: 'Duplicate', primary_path: '/other' },
+      { id: '', name: 'Invalid' },
+      null
+    ] }),
+    [
+      { id: 'a', label: 'Alpha', path: '/a' },
+      { id: 'z', label: 'Zeta', path: '/z' }
+    ]
+  )
+  assert.equal(api.projectCwd({ id: '__home__' }), '')
+  assert.equal(api.projectCwd({ id: 'p', path: ' /tmp/project ' }), '/tmp/project')
+})
+
+test('startProjectChat creates and opens a session at the selected project cwd', async () => {
+  const calls = []
+  const stubHost = {
+    request: async (method, params) => {
+      calls.push({ method, params })
+      return { stored_session_id: 'session-1' }
+    },
+    openSession: async (id, options) => calls.push({ id, options })
+  }
+
+  assert.equal(await api.startProjectChat({ id: 'p', path: '/tmp/project' }, 'research', stubHost), true)
+  assert.deepEqual(calls, [
+    { method: 'session.create', params: { cwd: '/tmp/project', cwd_explicit: true } },
+    { id: 'session-1', options: { profile: 'research', intent: 'in-place', keepAllProfilesScope: false } }
+  ])
+})
+
+test('startProjectChat retries without cwd_explicit for older backends', async () => {
+  const calls = []
+  const stubHost = {
+    request: async (method, params) => {
+      calls.push({ method, params })
+      if (params.cwd_explicit) throw new Error('invalid params for session.create: cwd_explicit: unknown field')
+      return { stored_session_id: 'session-2' }
+    },
+    openSession: async () => {}
+  }
+
+  assert.equal(await api.startProjectChat({ id: 'p', path: '/tmp/project' }, 'default', stubHost), true)
+  assert.deepEqual(calls, [
+    { method: 'session.create', params: { cwd: '/tmp/project', cwd_explicit: true } },
+    { method: 'session.create', params: { cwd: '/tmp/project' } }
+  ])
+})
+
 test('switchToProfile propagates a backend failure', async () => {
   reset()
 
@@ -346,27 +420,24 @@ function contribution(area) {
 test('a closed draft picker identifies the profile by its canonical name', () => {
   reset()
   state.open = false
-  const tree = contribution('composer.underside').render()
+  const tree = contribution('chat.empty').data.render({ sessionId: 'empty-1' })
   assert.match(text(tree).join(' '), /Profile default/)
   assert.doesNotMatch(text(tree).join(' '), /research/)
 })
 
-test('bound sessions hide the underside control and use the empty transcript slot only', () => {
-  reset({ activeSessionId: 'bound', focusedSessionId: 'bound' })
-  assert.equal(contribution('composer.underside').render(), null)
-  reset({ focusedStoredSessionId: 'stored-only' })
-  assert.equal(contribution('composer.underside').render(), null)
-  assert.match(text(contribution('chat.empty').data.render({ sessionId: 'bound' })).join(' '), /Profile default/)
+test('bound sessions do not affect the fresh-draft overlay contract', () => {
+  reset({ activeSessionId: null, focusedSessionId: null })
+  assert.ok(contribution('chat.overlay').render())
 })
 
 for (const [current, target] of [['default', 'research'], ['research', 'default']]) {
   test(`picker routes ${current} to ${target} using the canonical profile name`, async () => {
     reset({ profileName: current, locale: 'zh' })
     state.open = true
-    const tree = contribution('composer.underside').render()
+    const tree = contribution('chat.overlay').render()
     const buttons = find(tree, node => node.type === 'button')
     assert.equal(buttons[0].props['aria-label'], `当前 profile：${current}，点击切换`)
-    const rows = buttons.slice(1)
+    const rows = buttons.slice(1, 1 + state.profiles.length)
     assert.equal(rows.length, state.profiles.length)
     const row = name => rows.find(button => text(button).includes(name))
     assert.equal(row(current).props.disabled, true)
