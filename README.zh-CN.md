@@ -2,15 +2,22 @@
 
 [English](./README.md) | 简体中文
 
-在 Hermes Desktop 新对话或空会话的居中区域显示当前配置名（例如 `Profile default`）。点击按钮即可展开当前连接后端提供的所有 profile 及其配置的模型；选择其他项会在目标 profile 下打开新草稿。
+在 Hermes Desktop 新对话或空会话的居中区域显示当前配置名（例如 `Profile default`）和 Project 选择按钮。选择 profile 会在对应后端创建新草稿；选择 Project 会在该项目目录下开始新会话。
 
 ![New Chat Profile 预览](./docs/preview.png)
 
+以下截图使用通用名称，不包含个人对话内容、账号标识或本地文件系统路径。
+
+| Profile 选择器 | Project 选择器 |
+| --- | --- |
+| ![Profile 选择器](./docs/profile-picker.png) | ![Project 选择器](./docs/project-picker.png) |
+
 ## 功能特性
 
-- 在已有会话 ID 的空对话中通过 `chat.empty` 居中显示；在尚未分配会话 ID 的新草稿中通过 `composer.underside` 在输入框卡片外下方居中显示。
+- Profile 和 Project 选择器通过 chat overlay 定位在输入框左上方，适用于新草稿和空会话，不再显示在输入框内部或页面中央。
 - 切换到有消息的会话后自动隐藏。
 - 列表每行显示 profile 原始名及对应模型副标题，当前项带勾且禁用防重复点击。
+- 新增 Project 按钮，从当前后端加载项目列表；选择后使用该项目目录作为明确的 `cwd` 创建新会话。
 - 纯 `@hermes/plugin-sdk` 实现，支持中英文和键盘操作（含 `Esc` 收起），无需构建步骤或 Node 依赖。
 
 ## 安装
@@ -56,7 +63,7 @@ hermes plugins validate .
 ## 权限与行为说明
 
 - **纯 Desktop SDK 插件**：仅通过 `desktop/plugin.js` 运行于 Hermes Desktop，只导入 `@hermes/plugin-sdk`、`react` 与 `react/jsx-runtime`，不注册任何 agent 工具、hook、中间件或环境变量。
-- **数据访问**：仅读取 `host.state` 中的当前会话与 profile 状态，通过 `host.profiles.list()` 获取 profile 列表，通过 `host.newChat(name)` 打开新草稿。
+- **数据访问**：读取 `host.state` 中的会话、profile 和 cwd 状态，通过 `host.profiles.list()` 获取 profile，通过 `host.request('projects.tree')` 获取 Project；profile 使用 `host.newChat(name)`，Project 使用 `session.create` 加 `host.openSession()` 创建会话。
 - **网络、凭据与遥测**：不发起任何外部网络请求，不读取或存储任何凭据，不执行外部命令，不发送任何遥测数据。
 
 ## 许可证
