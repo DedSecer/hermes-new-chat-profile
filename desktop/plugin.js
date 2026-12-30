@@ -552,23 +552,16 @@ function ProfilePill() {
   })
 }
 
-function PickerButtons() {
+function ChatPickerOverlay() {
+  const { composer, sessionId } = useChatOverlay(0)
   const gatewayProfile = useValue(host.state.profile)
   const focusedProfile = useValue(host.state.focusedSessionProfile ?? host.state.profile)
 
-  return [
-    jsx(ProfilePill, {}, 'profile'),
-    jsx(ProjectPill, { profile: pickProfile(focusedProfile, gatewayProfile) }, 'project')
-  ]
-}
-
-function ChatPickerOverlay() {
-  const { composer, sessionId } = useChatOverlay(0)
-
   // chat.overlay exists for every visible chat. Only fresh drafts belong here;
   // a conversation with messages already has a runtime session and must not
-  // show the profile/project controls.
-  if (sessionId) return null
+  // show the profile/project controls. Hooks stay above this return so the
+  // count does not change between a draft and an open session.
+  if (sessionId || !composer) return null
 
   return jsx('div', {
     style: {
@@ -582,7 +575,10 @@ function ChatPickerOverlay() {
       pointerEvents: 'auto',
       zIndex: 10
     },
-    children: PickerButtons()
+    children: [
+      jsx(ProfilePill, {}, 'profile'),
+      jsx(ProjectPill, { profile: pickProfile(focusedProfile, gatewayProfile) }, 'project')
+    ]
   })
 }
 
