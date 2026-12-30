@@ -364,38 +364,91 @@ test('normalizeProjects drops malformed and duplicate rows and sorts labels', ()
   assert.equal(api.projectCwd({ id: 'p', path: ' /tmp/project ' }), '/tmp/project')
 })
 
-test('startProjectChat creates and opens a session at the selected project cwd', async () => {
+test('project scope keeps the focused profile and never substitutes default', () => {
+  assert.equal(api.projectProfile('ielts', 'research'), 'ielts')
+  assert.equal(api.projectProfile('  ', 'research'), 'research')
+  assert.equal(api.projectProfile('', ''), '')
+  assert.equal(api.captureProjectScope('local', ''), null)
+  assert.deepEqual(api.captureProjectScope(' local ', ' ielts '), { connectionId: 'local', profile: 'ielts' })
+  assert.equal(
+    api.matchProfileRoute(
+      [
+        { connectionId: 'local', profile: 'default', targetProfile: 'default' },
+        { connectionId: 'other', profile: 'ielts', targetProfile: 'ielts' }
+      ],
+      { connectionId: 'local', profile: 'ielts' }
+    ),
+    null
+  )
+})
+
+test('loadProjectTree uses only the captured route when another profile is default', async () => {
   const calls = []
+  const ielts = { connectionId: 'local', profile: 'ielts', targetProfile: 'ielts' }
   const stubHost = {
-    request: async (method, params) => {
-      calls.push({ method, params })
+    profileRoutes: async connectionId => {
+      calls.push({ connectionId })
+      return [
+        { connectionId: 'local', profile: 'default', targetProfile: 'default' },
+        ielts
+      ]
+    },
+    requestProfile: async (route, method, params) => {
+      calls.push({ route, method, params })
+      return { projects: [] }
+    }
+  }
+
+  const loaded = await api.loadProjectTree({ connectionId: 'local', profile: 'ielts' }, stubHost)
+  assert.equal(loaded.route, ielts)
+  assert.deepEqual(calls, [
+    { connectionId: 'local' },
+    { route: ielts, method: 'projects.tree', params: { preview_limit: 1 } }
+  ])
+  await assert.rejects(
+    () => api.loadProjectTree({ connectionId: 'local', profile: 'research' }, stubHost),
+    /No route available for profile "research"/
+  )
+})
+
+test('startProjectChat creates and opens a session on the captured profile route', async () => {
+  const calls = []
+  const route = { connectionId: 'local', profile: 'research', targetProfile: 'research' }
+  const stubHost = {
+    requestProfile: async (usedRoute, method, params) => {
+      calls.push({ route: usedRoute, method, params })
       return { stored_session_id: 'session-1' }
     },
     openSession: async (id, options) => calls.push({ id, options })
   }
 
-  assert.equal(await api.startProjectChat({ id: 'p', path: '/tmp/project' }, 'research', stubHost), true)
+  assert.equal(
+    await api.startProjectChat({ id: 'p', path: '/tmp/project' }, { profile: 'research', route }, stubHost),
+    true
+  )
+  assert.equal(await api.startProjectChat({ id: 'p', path: '/tmp/project' }, { profile: '', route }, stubHost), false)
   assert.deepEqual(calls, [
-    { method: 'session.create', params: { cwd: '/tmp/project', cwd_explicit: true } },
+    { route, method: 'session.create', params: { cwd: '/tmp/project', cwd_explicit: true } },
     { id: 'session-1', options: { profile: 'research', intent: 'in-place', keepAllProfilesScope: false } }
   ])
 })
 
-test('startProjectChat retries without cwd_explicit for older backends', async () => {
+test('startProjectChat retries without cwd_explicit on the same captured route', async () => {
   const calls = []
+  const route = { connectionId: 'local', profile: 'ielts', targetProfile: 'ielts' }
   const stubHost = {
-    request: async (method, params) => {
-      calls.push({ method, params })
+    requestProfile: async (usedRoute, method, params) => {
+      calls.push({ route: usedRoute, method, params })
       if (params.cwd_explicit) throw new Error('invalid params for session.create: cwd_explicit: unknown field')
       return { stored_session_id: 'session-2' }
     },
     openSession: async () => {}
   }
 
-  assert.equal(await api.startProjectChat({ id: 'p', path: '/tmp/project' }, 'default', stubHost), true)
+  assert.equal(await api.startProjectChat({ id: 'p', path: '/tmp/project' }, { profile: 'ielts', route }, stubHost), true)
   assert.deepEqual(calls, [
-    { method: 'session.create', params: { cwd: '/tmp/project', cwd_explicit: true } },
-    { method: 'session.create', params: { cwd: '/tmp/project' } }
+    { route, method: 'session.create', params: { cwd: '/tmp/project', cwd_explicit: true } },
+    { route, method: 'session.create', params: { cwd: '/tmp/project' } }
   ])
 })
 
@@ -425,9 +478,11 @@ test('a closed draft picker identifies the profile by its canonical name', () =>
   assert.doesNotMatch(text(tree).join(' '), /research/)
 })
 
-test('bound sessions do not affect the fresh-draft overlay contract', () => {
+test('overlay shows on a fresh draft and hides once that draft becomes a session', () => {
   reset({ activeSessionId: null, focusedSessionId: null })
   assert.ok(contribution('chat.overlay').render())
+  reset({ activeSessionId: 'sess-9', focusedProfile: 'ielts', profileName: 'research' })
+  assert.equal(contribution('chat.overlay').render(), null)
 })
 
 for (const [current, target] of [['default', 'research'], ['research', 'default']]) {

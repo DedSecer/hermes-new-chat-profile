@@ -186,19 +186,84 @@ export function projectCwd(project) {
   return typeof project.path === 'string' ? project.path.trim() : ''
 }
 
-/** Create a fresh session at the selected project path. */
-export async function startProjectChat(project, profile, api) {
-  const target = project && typeof project === 'object' ? project : null
-  const cwd = projectCwd(target)
+/** Focused profile when it is set, otherwise the gateway profile. Never invents `default`. */
+export function projectProfile(focusedProfile, gatewayProfile) {
+  const focused = typeof focusedProfile === 'string' ? focusedProfile.trim() : ''
+  if (focused) return focused
 
-  if (!target || (!cwd && target.id !== HOME_PROJECT_ID)) return false
+  return typeof gatewayProfile === 'string' ? gatewayProfile.trim() : ''
+}
+
+/** One connection and profile, captured together. Blank values are refused, not replaced. */
+export function captureProjectScope(connectionId, profile) {
+  const connection = typeof connectionId === 'string' ? connectionId.trim() : ''
+  const name = typeof profile === 'string' ? profile.trim() : ''
+
+  if (!connection || !name) return null
+
+  return { connectionId: connection, profile: name }
+}
+
+/** Exact route for the captured scope. A `default` route is not a substitute. */
+export function matchProfileRoute(routes, scope) {
+  if (!scope) return null
+
+  const list = Array.isArray(routes) ? routes : []
+
+  return (
+    list.find(
+      route => route && route.connectionId === scope.connectionId && route.profile === scope.profile
+    ) ?? null
+  )
+}
+
+/** List projects through the one route that matches the captured connection and profile. */
+export async function loadProjectTree(scope, api) {
+  const captured = captureProjectScope(scope?.connectionId, scope?.profile)
+
+  if (!captured) {
+    throw new Error('Project actions need one captured connection and profile.')
+  }
 
   const gateway = api ?? host
+
+  if (typeof gateway.profileRoutes !== 'function' || typeof gateway.requestProfile !== 'function') {
+    throw new Error('Project actions need a profile route.')
+  }
+
+  const route = matchProfileRoute(await gateway.profileRoutes(captured.connectionId), captured)
+
+  if (!route) {
+    throw new Error(`No route available for profile "${captured.profile}".`)
+  }
+
+  return {
+    profile: captured.profile,
+    route,
+    tree: await gateway.requestProfile(route, 'projects.tree', { preview_limit: 1 })
+  }
+}
+
+/** Create and open a session on the same captured route and profile used to list projects. */
+export async function startProjectChat(project, scope, api) {
+  const target = project && typeof project === 'object' ? project : null
+  const cwd = projectCwd(target)
+  const profile = typeof scope?.profile === 'string' ? scope.profile.trim() : ''
+  const route = scope?.route
+
+  if (!target || !profile || !route || (!cwd && target.id !== HOME_PROJECT_ID)) return false
+
+  const gateway = api ?? host
+
+  if (typeof gateway.requestProfile !== 'function') {
+    throw new Error('Project session creation needs the captured profile route.')
+  }
+
   const params = cwd ? { cwd, cwd_explicit: true } : {}
   let result
 
   try {
-    result = await gateway.request('session.create', params)
+    result = await gateway.requestProfile(route, 'session.create', params)
   } catch (error) {
     const message = String(error?.message ?? error ?? '')
 
@@ -207,7 +272,7 @@ export async function startProjectChat(project, profile, api) {
     }
 
     const { cwd_explicit: _dropped, ...compatible } = params
-    result = await gateway.request('session.create', compatible)
+    result = await gateway.requestProfile(route, 'session.create', compatible)
   }
 
   const sessionId = result?.stored_session_id || result?.session_key || result?.session_id
@@ -217,7 +282,7 @@ export async function startProjectChat(project, profile, api) {
   }
 
   await gateway.openSession(sessionId, {
-    profile: resolveCurrentProfile(profile),
+    profile,
     intent: 'in-place',
     keepAllProfilesScope: false
   })
@@ -281,11 +346,8 @@ function ProjectRow({ isCurrent, label, path, onSelect, disabled }) {
   })
 }
 
-function ProjectPill({ profile }) {
+function ProjectPill({ connectionId, profile }) {
   const t = usePluginI18n(ID)
-  const gatewayProfile = useValue(host.state.gatewayProfile ?? host.state.profile)
-  const focusedProfile = useValue(host.state.focusedSessionProfile ?? host.state.profile)
-  const targetProfile = profile || pickProfile(focusedProfile, gatewayProfile)
   const cwd = useValue(host.state.cwd)
   const listId = useId()
   const root = useRef(null)
@@ -317,27 +379,14 @@ function ProjectPill({ profile }) {
     }
   }, [open])
 
-  const source = useValue(host.state.connectionId)
+  const [captured, setCaptured] = useState(null)
   const projectsQuery = useQuery({
-    queryFn: async () => {
-      if (typeof host.profileRoutes !== 'function' || typeof host.requestProfile !== 'function') {
-        return host.request('projects.tree', { preview_limit: 1 })
-      }
-
-      const routes = await host.profileRoutes(source)
-      const route = routes.find(item => item.profile === gatewayProfile) || routes.find(item => item.profile === 'default')
-
-      if (!route) {
-        throw new Error(`No route available for profile "${gatewayProfile}".`)
-      }
-
-      return host.requestProfile(route, 'projects.tree', { preview_limit: 1 })
-    },
-    queryKey: [ID, 'projects', source, gatewayProfile],
-    enabled: open,
+    queryFn: () => loadProjectTree(captured),
+    queryKey: [ID, 'projects', captured?.connectionId, captured?.profile],
+    enabled: open && Boolean(captured),
     staleTime: 0
   })
-  const rows = [{ id: HOME_PROJECT_ID, label: t('homeProject'), path: '' }, ...sortProjects(projectsQuery.data)]
+  const rows = [{ id: HOME_PROJECT_ID, label: t('homeProject'), path: '' }, ...sortProjects(projectsQuery.data?.tree)]
   const current = typeof cwd === 'string' ? cwd.trim() : ''
   const currentProject = rows.find(row => row.path && row.path === current)
   const currentLabel = currentProject?.label || (current ? current.split(/[\\/]/).filter(Boolean).pop() : t('homeProject'))
@@ -350,7 +399,10 @@ function ProjectPill({ profile }) {
       haptic('tap')
 
       try {
-        const started = await startProjectChat(project, targetProfile)
+        const started = await startProjectChat(project, {
+          profile: captured?.profile,
+          route: projectsQuery.data?.route
+        })
         if (!started) host.notify({ kind: 'warning', message: t('emptyProject') })
       } catch (error) {
         host.notifyError(error, t('projectFailed', project.label))
@@ -358,7 +410,7 @@ function ProjectPill({ profile }) {
         setPending('')
       }
     },
-    [targetProfile, t]
+    [captured, projectsQuery.data, t]
   )
 
   return jsxs('div', {
@@ -372,7 +424,15 @@ function ProjectPill({ profile }) {
         'aria-expanded': open,
         'aria-controls': open ? listId : undefined,
         'aria-label': t('projectAria', currentLabel),
-        onClick: () => setOpen(!open),
+        onClick: () => {
+          if (open) {
+            setOpen(false)
+            return
+          }
+
+          setCaptured(captureProjectScope(connectionId, profile))
+          setOpen(true)
+        },
         className: 'inline-flex items-center gap-2 rounded-full border px-3 py-1 text-sm hover:bg-(--chrome-action-hover)',
         style: { borderColor: 'var(--ui-stroke-secondary)' },
         children: [
@@ -552,15 +612,29 @@ function ProfilePill() {
   })
 }
 
+function PickerButtons() {
+  const connectionId = useValue(host.state.connectionId)
+  const gatewayProfile = useValue(host.state.gatewayProfile ?? host.state.profile)
+  const focusedProfile = useValue(host.state.focusedSessionProfile)
+
+  return jsx('div', {
+    style: { display: 'contents' },
+    children: [
+      jsx(ProfilePill, {}, 'profile'),
+      jsx(ProjectPill, {
+        connectionId,
+        profile: projectProfile(focusedProfile, gatewayProfile)
+      }, 'project')
+    ]
+  })
+}
+
 function ChatPickerOverlay() {
   const { composer, sessionId } = useChatOverlay(0)
-  const gatewayProfile = useValue(host.state.profile)
-  const focusedProfile = useValue(host.state.focusedSessionProfile ?? host.state.profile)
 
-  // chat.overlay exists for every visible chat. Only fresh drafts belong here;
-  // a conversation with messages already has a runtime session and must not
-  // show the profile/project controls. Hooks stay above this return so the
-  // count does not change between a draft and an open session.
+  // chat.overlay exists for every visible chat. Only fresh drafts belong here.
+  // PickerButtons is its own component, so hiding it does not change this
+  // component's hook count.
   if (sessionId || !composer) return null
 
   return jsx('div', {
@@ -575,17 +649,11 @@ function ChatPickerOverlay() {
       pointerEvents: 'auto',
       zIndex: 10
     },
-    children: [
-      jsx(ProfilePill, {}, 'profile'),
-      jsx(ProjectPill, { profile: pickProfile(focusedProfile, gatewayProfile) }, 'project')
-    ]
+    children: jsx(PickerButtons, {})
   })
 }
 
-function EmptyChatPicker({ sessionId }) {
-  const gatewayProfile = useValue(host.state.profile)
-  const focusedProfile = useValue(host.state.focusedSessionProfile ?? host.state.profile)
-
+function EmptyChatPicker() {
   return jsx('div', {
     style: {
       position: 'fixed',
@@ -598,10 +666,7 @@ function EmptyChatPicker({ sessionId }) {
       pointerEvents: 'auto',
       zIndex: 10
     },
-    children: [
-      jsx(ProfilePill, {}),
-      jsx(ProjectPill, { profile: pickProfile(focusedProfile, gatewayProfile) })
-    ]
+    children: jsx(PickerButtons, {})
   })
 }
 
@@ -609,8 +674,6 @@ function ExternalDraftRow() {
   const activeSessionId = useValue(host.state.activeSessionId)
   const focusedSessionId = useValue(host.state.focusedSessionId ?? host.state.activeSessionId)
   const focusedStoredSessionId = useValue(host.state.focusedStoredSessionId ?? host.state.activeSessionId)
-  const gatewayProfile = useValue(host.state.profile)
-  const focusedProfile = useValue(host.state.focusedSessionProfile ?? host.state.profile)
 
   if (!shouldShowDraftPill(activeSessionId, focusedSessionId, focusedStoredSessionId)) {
     return null
@@ -618,12 +681,9 @@ function ExternalDraftRow() {
 
   return jsx('div', {
     style: { paddingBlockStart: 8 },
-    children: jsxs('div', {
+    children: jsx('div', {
       style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-start', gap: 8, width: '100%', paddingInlineStart: 16 },
-      children: [
-        jsx(ProfilePill, {}),
-        jsx(ProjectPill, { profile: pickProfile(focusedProfile, gatewayProfile) })
-      ]
+      children: jsx(PickerButtons, {})
     })
   })
 }
